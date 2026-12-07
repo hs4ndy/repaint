@@ -1,0 +1,1 @@
+{ "name": "repaint", "owner": { "name": "Repaint" }, "plugins": [ { "name": "repaint", "source": "./", "description": "Recolor Claude Code: themes, accent, background, text color and font" } ] }
