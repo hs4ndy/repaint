@@ -1,4 +1,5 @@
 export type Mode = 'system' | 'light' | 'dark'
+export type Side = 'light' | 'dark'
 export type Font = 'default' | 'sans' | 'serif' | 'mono' | 'cursive'
 export type Palette = { accent: string; background: string; foreground: string }
 export type Look = {
@@ -8,9 +9,10 @@ export type Look = {
   light: Palette
   dark: Palette
 }
+export type Message = { text: string; isError: boolean }
 
 declare module 'claude-code' {
   interface PluginState {
-    repaint: { look: Shaped<Look>; error: string }
+    repaint: { look: Shaped<Look>; message: Shaped<Message>; side: Side }
   }
 }
