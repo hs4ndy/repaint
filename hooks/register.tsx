@@ -1,5 +1,5 @@
 import { atom, read, update } from 'claude-code'
-import type { EngineInterface, Register, RenderChildren, ThemeSetArgs } from 'claude-code'
+import type { EngineInterface, Register, ThemeSetArgs } from 'claude-code'
 
 import type { Font, Look, Message, Mode, Palette, Side } from '../types'
 import { makeColors } from './make-colors.js'
@@ -15,11 +15,12 @@ const palette = (accent: string, background: string, foreground: string): Palett
 })
 
 const PRESETS: Record<string, Preset> = {
-  // Paints no colors: these only seed the hex fields and the preview.
+  // The app's own colors, from the design system. This paints none of them:
+  // they seed the hex fields, and a part left at its value here is left out.
   claude: {
     label: 'Claude',
-    light: palette('#d97757', '#faf9f5', '#141413'),
-    dark: palette('#d97757', '#262624', '#faf9f5'),
+    light: palette('#257de0', '#f9f9f7', '#0b0b0b'),
+    dark: palette('#257de0', '#0b0b0b', '#f0efec'),
   },
   pitch: {
     label: 'Pitch',
@@ -67,7 +68,7 @@ const FONTS: { value: Font; label: string }[] = [
 ]
 
 const ACCENTS = [
-  { value: '#d97757', label: 'Clay' },
+  { value: '#257de0', label: 'Claude' },
   { value: '#006efe', label: 'Blue' },
   { value: '#8b5cf6', label: 'Purple' },
   { value: '#e5488f', label: 'Pink' },
@@ -83,6 +84,8 @@ const look = atom({ plugin: 'repaint', key: 'look' } as const, START, { shape: '
 const message = atom({ plugin: 'repaint', key: 'message' } as const, QUIET, { shape: 'message-1' })
 // Which mode's colors the hex fields edit while the mode is "system".
 const side = atom({ plugin: 'repaint', key: 'side' } as const, 'dark')
+const isCustomOpen = atom({ plugin: 'repaint', key: 'isCustomOpen' } as const, false)
+const version = atom({ plugin: 'repaint', key: 'version' } as const, '')
 
 function mix(from: string, to: string, amount: number): string {
   const channel = (hex: string, i: number) => parseInt(hex.slice(1 + i * 2, 3 + i * 2), 16)
@@ -112,12 +115,59 @@ function gray(p: Palette, isDark: boolean) {
   }
 }
 
-/** One mode's half of the theme. Claude's own grays are left to the app. */
-function half(p: Palette, on: Side) {
+function hasOwnGrays(p: Palette, on: Side): boolean {
   const own = PRESETS.claude![on]
-  const isOwnGray = p.background === own.background && p.foreground === own.foreground
 
-  return { ...(isOwnGray ? {} : { gray: gray(p, on === 'dark') }), roles: { accent: p.accent } }
+  return p.background === own.background && p.foreground === own.foreground
+}
+
+/** One mode's half of the theme, without the parts that are Claude's own. */
+function half(p: Palette, on: Side) {
+  const isOwnAccent = p.accent === PRESETS.claude![on].accent
+
+  return {
+    ...(hasOwnGrays(p, on) ? {} : { gray: gray(p, on === 'dark') }),
+    ...(isOwnAccent ? {} : { roles: { accent: p.accent } }),
+  }
+}
+
+/** The color the conversation sits on, which is a step off the background. */
+function page(p: Palette, on: Side): string {
+  if (hasOwnGrays(p, on)) {
+    return on === 'dark' ? '#181817' : '#fcfcfb'
+  }
+
+  return gray(p, on === 'dark').anchors['surface-1']
+}
+
+/** Colors that are all Claude's own are the Claude theme, which paints nothing. */
+function settle(chosen: Look): Look {
+  const isOwn = SIDES.every(
+    on => hasOwnGrays(chosen[on], on) && chosen[on].accent === PRESETS.claude![on].accent,
+  )
+
+  return isOwn ? { ...chosen, preset: 'claude' } : chosen
+}
+
+/** Up to 0.2.0 "Claude" stood for these colors, so a saved look may hold them. */
+const OLD_GRAYS = {
+  light: { background: '#faf9f5', foreground: '#141413' },
+  dark: { background: '#262624', foreground: '#faf9f5' },
+}
+
+function upgrade(saved: Look): Look {
+  const next = { ...saved }
+
+  for (const on of SIDES) {
+    const { background, foreground } = PRESETS.claude![on]
+    const old = OLD_GRAYS[on]
+
+    if (saved[on].background === old.background && saved[on].foreground === old.foreground) {
+      next[on] = { ...saved[on], background, foreground }
+    }
+  }
+
+  return next
 }
 
 function brightness(hex: string): number {
@@ -175,43 +225,66 @@ export function themeFor(chosen: Look): ThemeSetArgs | undefined {
   return Object.keys(args).length === 0 ? undefined : args
 }
 
+/** A look in a few words, such as "Pitch, dark mode, mono font". */
 function describe(chosen: Look): string {
-  const theme = chosen.preset === 'claude' ? 'Claude' : (PRESETS[chosen.preset]?.label ?? 'Custom')
-  const font = FONTS.find(f => f.value === chosen.font)?.label
+  const isDefault =
+    chosen.preset === 'claude' && chosen.mode === 'system' && chosen.font === 'default'
+
+  if (isDefault) {
+    return 'Claude default'
+  }
 
   return [
-    `${theme} theme`,
-    `${chosen.mode} mode`,
-    ...(chosen.font === 'default' ? [] : [`${font} font`]),
+    PRESETS[chosen.preset]?.label ?? 'Custom',
+    ...(chosen.mode === 'system' ? [] : [`${chosen.mode} mode`]),
+    ...(chosen.font === 'default' ? [] : [`${chosen.font} font`]),
   ].join(', ')
+}
+
+/** This mod's version, from its own manifest, so it can't drift from it. */
+async function readVersion($: EngineInterface): Promise<string> {
+  try {
+    const manifest = await $.fs.read(`${$.plugin.root}/.claude-plugin/plugin.json`)
+
+    return String(JSON.parse(manifest).version ?? '')
+  } catch {
+    return ''
+  }
 }
 
 /** Paints, then saves: a look that can't be painted is never kept. */
 async function apply($: EngineInterface, change: (old: Look) => Look): Promise<Message> {
   const wanted = change(await read($, look))
   let said: Message
+  // The panel shows the look itself, so it only repeats what it can't show.
+  let shown = QUIET
 
   try {
     const theme = themeFor(wanted)
 
     if (theme === undefined) {
       await $.theme.clear()
-      said = { text: "Back to Claude's own look.", isError: false }
+      said = { text: "Back to Claude's default look.", isError: false }
     } else {
       const set = await $.theme.set(theme)
-      said = {
-        text: set.isDrawn
-          ? `Now: ${describe(wanted)}.`
-          : `Saved: ${describe(wanted)}. Not drawn yet: ${set.reason}.`,
-        isError: false,
+
+      if (set.isDrawn) {
+        said = { text: `Now: ${describe(wanted)}.`, isError: false }
+      } else {
+        said = {
+          text: `Saved: ${describe(wanted)}. It shows in the Claude desktop and mobile apps, not here.`,
+          isError: false,
+        }
+        shown = said
       }
     }
     await $.store.set('look', wanted)
     await update($, look, () => wanted)
   } catch (failure) {
     said = { text: failure instanceof Error ? failure.message : String(failure), isError: true }
+    shown = said
   }
-  await update($, message, () => said)
+  await update($, message, () => shown)
 
   return said
 }
@@ -228,9 +301,13 @@ export const register: Register = on => {
     const chosen: Look =
       saved && preset
         ? { ...saved, light: preset.light, dark: preset.dark }
-        : (saved ?? START)
+        : saved
+          ? upgrade(saved)
+          : START
     await update($, look, () => chosen)
     await update($, message, () => QUIET)
+    const current = await readVersion($)
+    await update($, version, () => current)
 
     try {
       const theme = themeFor(chosen)
@@ -253,15 +330,16 @@ export const register: Register = on => {
   // Words after the command work where no panel shows: `/repaint pitch dark`.
   on('command.run', { command: 'repaint' }, async ($, e) => {
     const words = e.args.toLowerCase().split(/\s+/).filter(Boolean)
-    const choices = `${Object.keys(PRESETS).join(', ')}, light, dark or system. /repaint default goes back to Claude's own look.`
+    const choices = `${Object.keys(PRESETS).join(', ')}, light, dark or system. /repaint default goes back to Claude's default look.`
+    const name = `Repaint ${await read($, version)}`.trim()
 
     if (words.length === 0) {
       const opened = await $.ui.open({ id: PANE, title: 'Repaint' })
 
       return {
         text: opened.isPlaced
-          ? `Repaint panel opened. Or type /repaint with ${choices}`
-          : `The panel can't show here: ${opened.reason} Type /repaint with ${choices}`,
+          ? `${name} panel opened. Or type /repaint with ${choices}`
+          : `${name}: the panel can't show here: ${opened.reason} Type /repaint with ${choices}`,
       }
     }
     const steps: ((old: Look) => Look)[] = []
@@ -284,13 +362,16 @@ export const register: Register = on => {
   })
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
-    const { Box, Text, Input, Button } = $.ui.resolve(e)
+    const { Box, Text, Select, Input, Button } = $.ui.resolve(e)
     const now = await read($, look)
     const said = await read($, message)
     const picked = await read($, side)
+    const isOpen = await read($, isCustomOpen)
+    const current = await read($, version)
     // A forced mode is the one on show, so it's the one to edit.
     const editing = now.mode === 'system' ? picked : now.mode
     const shown = now.mode === 'system' ? SIDES : [now.mode]
+    const accent = ACCENTS.find(({ value }) => shown.every(one => now[one].accent === value))
 
     const recolor = (part: keyof Palette, sides: Side[], value: string) => {
       const hex = `#${value.trim().replace(/^#/, '').toLowerCase()}`
@@ -309,151 +390,143 @@ export const register: Register = on => {
           next[one] = { ...old[one], [part]: hex }
         }
 
-        return next
+        return settle(next)
       })
     }
 
-    const section = (title: string, body: RenderChildren) => (
-      <Box flexDirection="column" gap="xs">
-        <Text weight="semibold">{title}</Text>
-        {body}
-      </Box>
-    )
-
-    // A row of buttons with the current one marked, in words as well as color.
-    const choice = (key: string, label: string, isOn: boolean, pick: () => unknown, dot?: string) => (
-      <Button
-        key={key}
-        variant={isOn ? 'primary' : 'secondary'}
-        onPress={async () => {
-          await pick()
-        }}
-      >
-        {isOn ? '✓ ' : ''}
-        {!isOn && dot !== undefined && <Text color={dot}>● </Text>}
-        {label}
-      </Button>
-    )
-
     const field = (part: keyof Palette, label: string) => (
-      <Box flexDirection="row" gap="sm" alignItems="center">
-        <Box width={2} height={1} flexShrink={0} backgroundColor={now[editing][part]} />
-        <Input
-          key={part}
-          label={label}
-          value={now[editing][part].toUpperCase()}
-          submitLabel="apply"
-          onSubmit={value => void recolor(part, [editing], value)}
-        />
-      </Box>
+      <Input
+        key={part}
+        label={label}
+        value={now[editing][part].toUpperCase()}
+        submitLabel="Apply"
+        onSubmit={value => void recolor(part, [editing], value)}
+      />
     )
 
     return (
       <Box flexDirection="column" gap={1}>
-        <Box flexDirection="row" flexWrap="wrap" gap="sm" justifyContent="space-between" alignItems="center">
-          <Text dimColor>{describe(now)}</Text>
+        <Box flexDirection="row" flexWrap="wrap" gap="md" alignItems="center">
+          <Text weight="semibold">{describe(now)}</Text>
           <Button key="default" onPress={() => apply($, () => START)}>
             Back to Claude default
           </Button>
         </Box>
 
-        {section(
-          'Theme',
+        <Box flexDirection="column" gap="xs">
+          <Text dimColor>Theme</Text>
           <Box flexDirection="row" flexWrap="wrap" gap="sm">
-            {Object.entries(PRESETS).map(([name, preset]) => {
-              const isOn = now.preset === name
-
-              return (
-                <Button
-                  key={`theme-${name}`}
-                  label={isOn ? `✓ ${preset.label}` : preset.label}
-                  plain
-                  onPress={() =>
-                    apply($, old => ({ ...old, preset: name, light: preset.light, dark: preset.dark }))
-                  }
+            {Object.entries(PRESETS).map(([name, preset]) => (
+              <Button
+                key={`theme-${name}`}
+                label={now.preset === name ? `${preset.label}, selected` : preset.label}
+                plain
+                onPress={() =>
+                  apply($, old => ({ ...old, preset: name, light: preset.light, dark: preset.dark }))
+                }
+              >
+                <Box
+                  flexDirection="column"
+                  width={12}
+                  borderStyle="round"
+                  borderColor={now.preset === name ? 'text' : 'promptBorder'}
                 >
-                  <Box
-                    flexDirection="column"
-                    width={16}
-                    borderStyle="round"
-                    borderColor={isOn ? 'claude' : 'promptBorder'}
-                  >
-                    <Box flexDirection="row">
-                      {shown.map(one => (
-                        <Box flexGrow={1} paddingX={1} backgroundColor={preset[one].background}>
-                          <Text color={preset[one].foreground}>Aa </Text>
-                          <Text color={preset[one].accent}>●</Text>
-                        </Box>
-                      ))}
-                    </Box>
-                    <Box paddingX={1}>
-                      <Text weight={isOn ? 'semibold' : 'regular'}>
-                        {isOn ? `✓ ${preset.label}` : preset.label}
-                      </Text>
-                    </Box>
+                  <Box flexDirection="row">
+                    {shown.map(one => (
+                      <Box flexGrow={1} paddingX={1} backgroundColor={page(preset[one], one)}>
+                        <Text color={preset[one].foreground}>Aa</Text>
+                      </Box>
+                    ))}
+                    <Box width={2} backgroundColor={preset[editing].accent} />
                   </Box>
-                </Button>
-              )
-            })}
-          </Box>,
-        )}
+                  <Box paddingX={1}>
+                    <Text
+                      weight={now.preset === name ? 'semibold' : 'regular'}
+                      dimColor={now.preset !== name}
+                    >
+                      {preset.label}
+                    </Text>
+                  </Box>
+                </Box>
+              </Button>
+            ))}
+          </Box>
+        </Box>
 
-        {section(
-          'Mode',
+        <Box flexDirection="column" gap="xs">
+          <Text dimColor>Accent: {accent?.label ?? now[editing].accent.toUpperCase()}</Text>
           <Box flexDirection="row" flexWrap="wrap" gap="xs">
-            {MODES.map(({ value, label }) =>
-              choice(`mode-${value}`, label, now.mode === value, () =>
-                apply($, old => ({ ...old, mode: value })),
-              ),
-            )}
-          </Box>,
-        )}
+            {ACCENTS.map(({ value, label }) => (
+              <Button
+                key={`accent-${label.toLowerCase()}`}
+                label={value === accent?.value ? `${label}, selected` : label}
+                plain
+                onPress={() => recolor('accent', SIDES, value)}
+              >
+                <Box
+                  borderStyle="round"
+                  borderColor={value === accent?.value ? 'text' : 'promptBorder'}
+                >
+                  <Box width={3} height={1} backgroundColor={value} />
+                </Box>
+              </Button>
+            ))}
+          </Box>
+        </Box>
 
-        {section(
-          'Accent',
-          <Box flexDirection="row" flexWrap="wrap" gap="xs">
-            {ACCENTS.map(({ value, label }) =>
-              choice(
-                `accent-${label.toLowerCase()}`,
-                label,
-                shown.every(one => now[one].accent === value),
-                () => recolor('accent', SIDES, value),
-                value,
-              ),
-            )}
-          </Box>,
-        )}
+        <Box flexDirection="row" flexWrap="wrap" gap="md">
+          <Select
+            key="mode"
+            label="Mode"
+            value={now.mode}
+            options={MODES}
+            onSelect={value => void apply($, old => ({ ...old, mode: value as Mode }))}
+          />
+          <Select
+            key="font"
+            label="Font"
+            value={now.font}
+            options={FONTS}
+            onSelect={value => void apply($, old => ({ ...old, font: value as Font }))}
+          />
+        </Box>
 
-        {section(
-          now.mode === 'system' ? 'Custom colors' : `Custom colors, ${now.mode} mode`,
-          <Box flexDirection="column" gap="xs">
+        <Box flexDirection="row">
+          <Button key="custom" dimColor onPress={() => update($, isCustomOpen, was => !was)}>
+            {isOpen ? 'Hide custom colors' : 'Custom colors'}
+          </Button>
+        </Box>
+        {isOpen && (
+          // Shrunk to the widest row and flush right, so the fields line up.
+          <Box flexDirection="column" gap="xs" alignSelf="flex-start" alignItems="flex-end">
             {now.mode === 'system' && (
-              <Box flexDirection="row" gap="xs">
-                {SIDES.map(one =>
-                  choice(`side-${one}`, `Edit ${one}`, editing === one, () =>
-                    update($, side, () => one),
-                  ),
-                )}
-              </Box>
+              <Select
+                key="side"
+                label="Edit"
+                value={editing}
+                options={[
+                  { value: 'light', label: 'Light colors' },
+                  { value: 'dark', label: 'Dark colors' },
+                ]}
+                onSelect={value => void update($, side, () => value as Side)}
+              />
             )}
             {field('background', 'Background')}
             {field('foreground', 'Text')}
             {field('accent', 'Accent')}
-            {said.isError && <Text color="error">{said.text}</Text>}
-          </Box>,
+          </Box>
         )}
 
-        {section(
-          'Message font',
-          <Box flexDirection="row" flexWrap="wrap" gap="xs">
-            {FONTS.map(({ value, label }) =>
-              choice(`font-${value}`, label, now.font === value, () =>
-                apply($, old => ({ ...old, font: value })),
-              ),
-            )}
-          </Box>,
+        {said.text !== '' && (
+          <Text color={said.isError ? 'error' : undefined} dimColor={!said.isError}>
+            {said.text}
+          </Text>
         )}
-        {!said.isError && said.text !== '' && <Text dimColor>{said.text}</Text>}
+        {current !== '' && (
+          <Text size="caption" dimColor>
+            Repaint {current}
+          </Text>
+        )}
       </Box>
     )
   })
