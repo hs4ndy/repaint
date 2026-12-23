@@ -187,37 +187,41 @@ function brightness(hex: string): number {
 }
 
 /**
- * The theme a look asks for. Throws, saying why, on colors that can't be painted.
+ * The theme a look asks for, or `undefined` where that is the app as it ships.
+ * Throws, saying why, on colors that can't be painted.
  *
- * Claude's own look is painted like any other. `$.theme.clear` should bring it
- * back, but the desktop app goes on showing the theme that was cleared.
+ * Claude's own look never names colors: a painted copy of them is solid, and
+ * takes the see-through sidebar off the Mac app.
  */
-export function themeFor(chosen: Look): ThemeSetArgs {
-  for (const on of SIDES) {
-    const gap = brightness(chosen[on].foreground) - brightness(chosen[on].background)
+export function themeFor(chosen: Look): ThemeSetArgs | undefined {
+  const args: ThemeSetArgs = {}
 
-    if (on === 'dark' ? gap <= 0 : gap >= 0) {
-      const wanted = on === 'dark' ? 'lighter' : 'darker'
+  if (chosen.preset !== 'claude') {
+    for (const on of SIDES) {
+      const gap = brightness(chosen[on].foreground) - brightness(chosen[on].background)
 
-      throw new Error(`In ${on} mode the text has to be ${wanted} than the background.`)
+      if (on === 'dark' ? gap <= 0 : gap >= 0) {
+        const wanted = on === 'dark' ? 'lighter' : 'darker'
+
+        throw new Error(`In ${on} mode the text has to be ${wanted} than the background.`)
+      }
     }
-  }
-  const { theme, problems } = makeColors({
-    label: 'Repaint',
-    light: half(chosen.light, 'light'),
-    dark: half(chosen.dark, 'dark'),
-  })
-  const unpainted = problems.find(line => line.startsWith("Desktop won't paint"))
+    const { theme, problems } = makeColors({
+      label: 'Repaint',
+      light: half(chosen.light, 'light'),
+      dark: half(chosen.dark, 'dark'),
+    })
+    const unpainted = problems.find(line => line.startsWith("Desktop won't paint"))
 
-  if (unpainted !== undefined) {
-    throw new Error(
-      unpainted.includes('in dark mode')
-        ? 'Too little contrast to read in dark mode. Use a darker background or lighter text.'
-        : 'Too little contrast to read in light mode. Use a lighter background or darker text.',
-    )
+    if (unpainted !== undefined) {
+      throw new Error(
+        unpainted.includes('in dark mode')
+          ? 'Too little contrast to read in dark mode. Use a darker background or lighter text.'
+          : 'Too little contrast to read in light mode. Use a lighter background or darker text.',
+      )
+    }
+    args.colors = theme
   }
-  const args: ThemeSetArgs = { colors: theme }
-
   if (chosen.mode !== 'system') {
     args.overrideColorScheme = chosen.mode
   }
@@ -228,7 +232,7 @@ export function themeFor(chosen: Look): ThemeSetArgs {
     }
   }
 
-  return args
+  return Object.keys(args).length === 0 ? undefined : args
 }
 
 /** A look in a few words, such as "Pitch, dark mode, mono font". */
@@ -265,6 +269,25 @@ async function say($: EngineInterface, next: Message) {
 // Counts the picks, so that of several quick ones only the last is painted.
 let picks = 0
 
+// A theme that changes nothing: it has no colors, and text isn't italic anyway.
+const BLANK: ThemeSetArgs = { style: { Text: { italic: false } } }
+// Long enough for the app to fetch the blank theme, which took it 0.2 seconds.
+const BLANK_MS = 800
+
+/**
+ * Takes the theme off. The desktop app was seen to go on showing a theme that
+ * was only cleared, so a blank one replaces it first.
+ */
+async function reset($: EngineInterface, pick: number) {
+  await $.theme.set(BLANK)
+  await $.clock.sleep(BLANK_MS)
+
+  // A theme picked during the wait stays.
+  if (pick === picks) {
+    await $.theme.clear()
+  }
+}
+
 /** Shows the pick at once, then paints and saves it. One that can't be painted is dropped. */
 async function apply($: EngineInterface, change: (old: Look) => Look): Promise<Message> {
   const pick = ++picks
@@ -277,6 +300,13 @@ async function apply($: EngineInterface, change: (old: Look) => Look): Promise<M
 
     if (pick !== picks) {
       return QUIET
+    }
+    if (theme === undefined) {
+      await $.store.set('look', wanted)
+      await reset($, pick)
+      await say($, QUIET)
+
+      return { text: "Back to Claude's default look.", isError: false }
     }
     const set = await $.theme.set(theme)
 
@@ -327,7 +357,12 @@ export const register: Register = on => {
 
     if (saved !== undefined) {
       try {
-        await $.theme.set(themeFor(chosen))
+        const theme = themeFor(chosen)
+
+        // The default needs no call: a clear here would wipe another mod's theme.
+        if (theme !== undefined) {
+          await $.theme.set(theme)
+        }
       } catch (failure) {
         await update($, message, () => ({ text: String(failure), isError: true }))
       }

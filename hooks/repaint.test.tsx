@@ -17,20 +17,27 @@ const PANE = {
 
 /** Stands for the engine, and like it refuses a theme that names nothing. */
 function engine(on: On, saved?: unknown) {
-  const seen = { painted: [] as string[], clears: 0, opens: 0, saved }
+  const seen = { painted: [] as string[], clears: 0, calls: [] as string[], opens: 0, saved }
 
   on('theme.set', (_, e) => {
     if (Object.keys(e).filter(key => key !== 'origin').length === 0) {
       throw new Error('theme.set needs at least one attribute')
     }
     seen.painted.push(JSON.stringify(e))
+    seen.calls.push('set')
 
     return { value: { isDrawn: true, requestId: 'theme' } }
   })
   on('theme.clear', () => {
     seen.clears += 1
+    seen.calls.push('clear')
 
     return { value: { isDrawn: false, reason: 'the theme was cleared' } }
+  })
+  on('clock.sleep', () => {
+    seen.calls.push('wait')
+
+    return { value: undefined }
   })
   on('store.get', () => ({ value: seen.saved as never }))
   on('store.set', (_, e) => {
@@ -67,9 +74,9 @@ test('the default button drops colors, mode and font on every surface', async ($
     expect(seen.painted.at(-1)).toMatch(/"colors".*"dark".*"mono"/)
 
     await ui.press({ key: 'default' })
-    // Painted, not cleared: the desktop app keeps showing a cleared theme.
-    expect(seen.painted.at(-1)).toMatch(CLAUDE)
-    expect(seen.painted.at(-1)).not.toMatch(/"mono"|overrideColorScheme|#060606/)
+    // A theme with no colors goes on first, then every theme comes off.
+    expect(seen.calls.slice(-3)).toEqual(['set', 'wait', 'clear'])
+    expect(seen.painted.at(-1)).not.toMatch(/"colors"|"mono"|overrideColorScheme/)
     expect(seen.saved).toMatchObject({ preset: 'claude', mode: 'system', font: 'default' })
     expect(await ui.find({ type: 'Text', text: /^Claude default$/ })).toBeDefined()
     await ui.unmount()
@@ -83,11 +90,13 @@ test('the Claude theme keeps a chosen mode', async ($, on) => {
   await ui.press({ key: 'theme-forest' })
   await ui.select({ key: 'mode', value: 'light' })
   await ui.press({ key: 'theme-claude' })
-  expect(seen.painted.at(-1)).toMatch(CLAUDE)
+  // No colors of its own: a painted copy would make the sidebar solid.
+  expect(seen.painted.at(-1)).not.toMatch(/"colors"/)
   expect(seen.painted.at(-1)).toMatch(/"overrideColorScheme":"light"/)
 
   await ui.select({ key: 'mode', value: 'system' })
   expect(seen.painted.at(-1)).not.toMatch(/overrideColorScheme/)
+  expect(seen.calls.at(-1)).toBe('clear')
   await ui.unmount()
 })
 
@@ -157,11 +166,11 @@ test('words after the command set the theme and take it off', async ($, on) => {
   expect(await run('pitch dark')).toMatch(/Pitch, dark mode/)
   expect(seen.painted.at(-1)).toMatch(/#060606/)
 
-  expect(await run('default')).toMatch(/Now: Claude default/)
+  expect(await run('default')).toMatch(/Back to Claude's default look/)
   expect(await run('pitch')).toMatch(/Now: Pitch\./)
-  expect(await run('reset')).toMatch(/Now: Claude default/)
-  expect(await run('claude')).toMatch(/Now: Claude default/)
-  expect(seen.painted.at(-1)).toMatch(CLAUDE)
+  expect(await run('reset')).toMatch(/Back to Claude's default look/)
+  expect(await run('claude')).toMatch(/Back to Claude's default look/)
+  expect(seen.clears).toBe(3)
 
   expect(await run('constructor')).toMatch(/Unknown choice/)
 })
@@ -238,13 +247,22 @@ test('a custom look from an earlier version loses the wrong Claude grays', async
   expect(seen.painted.at(-1)).not.toMatch(/#262624/)
 })
 
-test('a saved Claude default is painted at start', async ($, on) => {
-  const own = { accent: '#257de0', background: '#0b0b0b', foreground: '#f0efec' }
+test('a saved Claude default leaves the app alone at start', async ($, on) => {
+  // As 0.3.1 saved it, when it painted a copy.
+  const own = { accent: '#257de0', background: '#181818', foreground: '#f0efec' }
   const seen = engine(on, { mode: 'system', preset: 'claude', font: 'default', light: own, dark: own })
 
   await $.session.start(START)
-  expect(seen.painted.length).toBe(1)
-  expect(seen.painted.at(-1)).toMatch(CLAUDE)
+  expect(seen.calls).toEqual([])
+})
+
+test('a reset works again when the look is already the default', async ($, on) => {
+  const seen = engine(on)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+
+  await ui.press({ key: 'default' })
+  expect(seen.calls).toEqual(['set', 'wait', 'clear'])
+  await ui.unmount()
 })
 
 test('quick picks end on the last one, with every theme name still shown', async ($, on) => {
@@ -257,7 +275,12 @@ test('quick picks end on the last one, with every theme name still shown', async
     ),
   )
   expect(seen.saved).toMatchObject({ preset: 'claude' })
-  expect(seen.painted.at(-1)).toMatch(CLAUDE)
+  expect(seen.calls.at(-1)).toBe('clear')
+
+  // A theme picked while a reset waits is not wiped by it.
+  await Promise.all(['default', 'theme-ember'].map(key => ui.press({ key })))
+  expect(seen.saved).toMatchObject({ preset: 'ember' })
+  expect(seen.calls.at(-1)).toBe('set')
 
   for (const name of ['Claude', 'Pitch', 'Midnight', 'Forest', 'Ember']) {
     expect(await ui.find({ type: 'Text', text: new RegExp(`^${name}$`) })).toBeDefined()
