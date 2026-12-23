@@ -35,14 +35,35 @@ for updates**, or turn on **Sync automatically**.
 - `/repaint` opens the panel. It shows the version at the bottom.
 - `/repaint pitch dark` sets a theme without the panel.
 - `/repaint default` goes back to Claude's default look: colors, mode and font.
-  The panel's **Back to Claude default** button does the same.
+  The panel's **Back to Claude default** button does the same. On a Mac the
+  sidebar can stay solid: see [below](#mac-the-sidebar-stays-solid).
 
-Themes: `claude` (the app's own colors, keeping your mode and font), `pitch`,
+Themes: `claude` (Claude's colors, keeping your mode and font), `pitch`,
 `midnight`, `forest`, `ember`. Modes: `light`, `dark`, `system`.
 
 An accent swatch applies to light and dark; the first one, Claude, is the app's
 own. **Custom colors** opens the hex fields, which change light or dark. A color
 you pick after going back to the default is a custom look again.
+
+## Mac: the sidebar stays solid
+
+The Claude desktop app saves the colors a mod sets and applies them again at
+every launch, even after the mod clears them or is turned off
+([anthropics/claude-code#116210](https://github.com/anthropics/claude-code/issues/116210)).
+Going back to the default brings Claude's colors back, but the saved entry can
+keep the see-through sidebar solid. A mod can't delete it, so do this by hand:
+
+1. Go back to the default, then quit Claude with **Cmd+Q**.
+2. In Terminal, move the app's saved settings aside:
+
+       mv "$HOME/Library/Application Support/Claude/Local Storage" "$HOME/Library/Application Support/Claude/Local Storage backup"
+
+3. Open Claude again.
+
+The folder holds other app settings too, so some may reset. To undo it, quit
+Claude, delete the new `Local Storage` folder and take ` backup` off the old
+one's name. Delete an earlier backup before you do this again. Picking a theme
+or going back to the default saves colors again.
 
 ## Limits
 
