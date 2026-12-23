@@ -10,6 +10,24 @@ Type this in a terminal Claude Code session:
 
 Answer `y` to add the marketplace, then pick a scope.
 
+## Update
+
+Claude Code doesn't update this mod by itself unless you ask it to. Type these
+in a terminal, in this order:
+
+    claude plugin marketplace update repaint
+    claude plugin update repaint@repaint
+
+Then restart Claude Code, or type `/reload-plugins` in an open session. Without
+the first command, the second says you have the latest version even when you
+don't.
+
+To get updates automatically, type `/plugin` in Claude Code, open the
+**Marketplaces** tab, select `repaint` and turn on auto-update.
+
+If you turned the mod on in your claude.ai account instead, Claude Code checks
+for a new version each time it starts.
+
 ## Use
 
 - `/repaint` opens the panel: theme, mode, accent, custom colors and message font.
