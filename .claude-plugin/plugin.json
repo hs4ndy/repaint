@@ -1,1 +1,1 @@
-{ "name": "repaint", "version": "0.3.0", "description": "Recolor Claude Code: themes, accent, background, text color and font", "license": "MIT", "types": "./types/index.d.ts" }
+{ "name": "repaint", "version": "0.3.1", "description": "Recolor Claude Code: themes, accent, background, text color and font", "license": "MIT", "types": "./types/index.d.ts" }

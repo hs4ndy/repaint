@@ -37,7 +37,7 @@ for updates**, or turn on **Sync automatically**.
 - `/repaint default` goes back to Claude's default look: colors, mode and font.
   The panel's **Back to Claude default** button does the same.
 
-Themes: `claude` (the app's own colors, keeping your mode and font), `pitch`,
+Themes: `claude` (Claude's colors, keeping your mode and font), `pitch`,
 `midnight`, `forest`, `ember`. Modes: `light`, `dark`, `system`.
 
 An accent swatch applies to light and dark; the first one, Claude, is the app's

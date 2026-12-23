@@ -15,12 +15,11 @@ const palette = (accent: string, background: string, foreground: string): Palett
 })
 
 const PRESETS: Record<string, Preset> = {
-  // The app's own colors, from the design system. This paints none of them:
-  // they seed the hex fields, and a part left at its value here is left out.
+  // The app's own colors: its page and text, and the design system's accent.
   claude: {
     label: 'Claude',
     light: palette('#257de0', '#f9f9f7', '#0b0b0b'),
-    dark: palette('#257de0', '#0b0b0b', '#f0efec'),
+    dark: palette('#257de0', '#181818', '#f0efec'),
   },
   pitch: {
     label: 'Pitch',
@@ -121,26 +120,38 @@ function hasOwnGrays(p: Palette, on: Side): boolean {
   return p.background === own.background && p.foreground === own.foreground
 }
 
-/** One mode's half of the theme, without the parts that are Claude's own. */
+// The dark app as it ships: a #181818 page and a #303030 message box. The
+// design system's own dark grays, which an empty half gives, are darker.
+const CLAUDE_DARK = {
+  anchors: {
+    'surface-0': '#121212',
+    'surface-1': '#181818',
+    'surface-2': '#202020',
+    'surface-3': '#303030',
+    'text-primary': '#f0efec',
+    'text-secondary': '#c3c2b7',
+    'text-muted': '#a5a49a',
+  },
+}
+
+/** One mode's half of the theme. A part it leaves out is the design system's. */
 function half(p: Palette, on: Side) {
   const isOwnAccent = p.accent === PRESETS.claude![on].accent
+  const roles = isOwnAccent ? {} : { roles: { accent: p.accent } }
 
-  return {
-    ...(hasOwnGrays(p, on) ? {} : { gray: gray(p, on === 'dark') }),
-    ...(isOwnAccent ? {} : { roles: { accent: p.accent } }),
+  if (hasOwnGrays(p, on)) {
+    return on === 'dark' ? { gray: CLAUDE_DARK, ...roles } : roles
   }
+
+  return { gray: gray(p, on === 'dark'), ...roles }
 }
 
 /** The color the conversation sits on, which is a step off the background. */
 function page(p: Palette, on: Side): string {
-  if (hasOwnGrays(p, on)) {
-    return on === 'dark' ? '#181817' : '#fcfcfb'
-  }
-
-  return gray(p, on === 'dark').anchors['surface-1']
+  return hasOwnGrays(p, on) ? p.background : gray(p, on === 'dark').anchors['surface-1']
 }
 
-/** Colors that are all Claude's own are the Claude theme, which paints nothing. */
+/** Colors that are all Claude's own are the Claude theme. */
 function settle(chosen: Look): Look {
   const isOwn = SIDES.every(
     on => hasOwnGrays(chosen[on], on) && chosen[on].accent === PRESETS.claude![on].accent,
@@ -149,10 +160,10 @@ function settle(chosen: Look): Look {
   return isOwn ? { ...chosen, preset: 'claude' } : chosen
 }
 
-/** Up to 0.2.0 "Claude" stood for these colors, so a saved look may hold them. */
+/** What "Claude" stood for up to 0.2.0 and in 0.3.0: a saved look may hold them. */
 const OLD_GRAYS = {
-  light: { background: '#faf9f5', foreground: '#141413' },
-  dark: { background: '#262624', foreground: '#faf9f5' },
+  light: ['#faf9f5 #141413'],
+  dark: ['#262624 #faf9f5', '#0b0b0b #f0efec'],
 }
 
 function upgrade(saved: Look): Look {
@@ -160,9 +171,8 @@ function upgrade(saved: Look): Look {
 
   for (const on of SIDES) {
     const { background, foreground } = PRESETS.claude![on]
-    const old = OLD_GRAYS[on]
 
-    if (saved[on].background === old.background && saved[on].foreground === old.foreground) {
+    if (OLD_GRAYS[on].includes(`${saved[on].background} ${saved[on].foreground}`)) {
       next[on] = { ...saved[on], background, foreground }
     }
   }
@@ -177,40 +187,36 @@ function brightness(hex: string): number {
 }
 
 /**
- * The theme a look asks for, or `undefined` for the app's own look, which is a
- * clear: the engine refuses a set that names nothing. Throws, saying why, on
- * colors that can't be painted.
+ * The theme a look asks for. Throws, saying why, on colors that can't be painted.
+ *
+ * Claude's own look is painted like any other. `$.theme.clear` should bring it
+ * back, but the desktop app goes on showing the theme that was cleared.
  */
-export function themeFor(chosen: Look): ThemeSetArgs | undefined {
-  const args: ThemeSetArgs = {}
+export function themeFor(chosen: Look): ThemeSetArgs {
+  for (const on of SIDES) {
+    const gap = brightness(chosen[on].foreground) - brightness(chosen[on].background)
 
-  if (chosen.preset !== 'claude') {
-    for (const on of SIDES) {
-      const gap = brightness(chosen[on].foreground) - brightness(chosen[on].background)
+    if (on === 'dark' ? gap <= 0 : gap >= 0) {
+      const wanted = on === 'dark' ? 'lighter' : 'darker'
 
-      if (on === 'dark' ? gap <= 0 : gap >= 0) {
-        const wanted = on === 'dark' ? 'lighter' : 'darker'
-
-        throw new Error(`In ${on} mode the text has to be ${wanted} than the background.`)
-      }
+      throw new Error(`In ${on} mode the text has to be ${wanted} than the background.`)
     }
-    const { theme, problems } = makeColors({
-      label: 'Repaint',
-      light: half(chosen.light, 'light'),
-      dark: half(chosen.dark, 'dark'),
-    })
-
-    const unpainted = problems.find(line => line.startsWith("Desktop won't paint"))
-
-    if (unpainted !== undefined) {
-      throw new Error(
-        unpainted.includes('in dark mode')
-          ? 'Too little contrast to read in dark mode. Use a darker background or lighter text.'
-          : 'Too little contrast to read in light mode. Use a lighter background or darker text.',
-      )
-    }
-    args.colors = theme
   }
+  const { theme, problems } = makeColors({
+    label: 'Repaint',
+    light: half(chosen.light, 'light'),
+    dark: half(chosen.dark, 'dark'),
+  })
+  const unpainted = problems.find(line => line.startsWith("Desktop won't paint"))
+
+  if (unpainted !== undefined) {
+    throw new Error(
+      unpainted.includes('in dark mode')
+        ? 'Too little contrast to read in dark mode. Use a darker background or lighter text.'
+        : 'Too little contrast to read in light mode. Use a lighter background or darker text.',
+    )
+  }
+  const args: ThemeSetArgs = { colors: theme }
 
   if (chosen.mode !== 'system') {
     args.overrideColorScheme = chosen.mode
@@ -222,15 +228,12 @@ export function themeFor(chosen: Look): ThemeSetArgs | undefined {
     }
   }
 
-  return Object.keys(args).length === 0 ? undefined : args
+  return args
 }
 
 /** A look in a few words, such as "Pitch, dark mode, mono font". */
 function describe(chosen: Look): string {
-  const isDefault =
-    chosen.preset === 'claude' && chosen.mode === 'system' && chosen.font === 'default'
-
-  if (isDefault) {
+  if (chosen.preset === 'claude' && chosen.mode === 'system' && chosen.font === 'default') {
     return 'Claude default'
   }
 
@@ -252,41 +255,54 @@ async function readVersion($: EngineInterface): Promise<string> {
   }
 }
 
-/** Paints, then saves: a look that can't be painted is never kept. */
+/** Shows a line in the panel. An unchanged one isn't written, which would redraw. */
+async function say($: EngineInterface, next: Message) {
+  if ((await read($, message)).text !== next.text) {
+    await update($, message, () => next)
+  }
+}
+
+// Counts the picks, so that of several quick ones only the last is painted.
+let picks = 0
+
+/** Shows the pick at once, then paints and saves it. One that can't be painted is dropped. */
 async function apply($: EngineInterface, change: (old: Look) => Look): Promise<Message> {
-  const wanted = change(await read($, look))
-  let said: Message
-  // The panel shows the look itself, so it only repeats what it can't show.
-  let shown = QUIET
+  const pick = ++picks
+  const old = await read($, look)
+  const wanted = change(old)
 
   try {
     const theme = themeFor(wanted)
-
-    if (theme === undefined) {
-      await $.theme.clear()
-      said = { text: "Back to Claude's default look.", isError: false }
-    } else {
-      const set = await $.theme.set(theme)
-
-      if (set.isDrawn) {
-        said = { text: `Now: ${describe(wanted)}.`, isError: false }
-      } else {
-        said = {
-          text: `Saved: ${describe(wanted)}. It shows in the Claude desktop and mobile apps, not here.`,
-          isError: false,
-        }
-        shown = said
-      }
-    }
-    await $.store.set('look', wanted)
     await update($, look, () => wanted)
-  } catch (failure) {
-    said = { text: failure instanceof Error ? failure.message : String(failure), isError: true }
-    shown = said
-  }
-  await update($, message, () => shown)
 
-  return said
+    if (pick !== picks) {
+      return QUIET
+    }
+    const set = await $.theme.set(theme)
+
+    if (pick === picks) {
+      await $.store.set('look', wanted)
+    }
+    const said: Message = {
+      text: set.isDrawn
+        ? `Now: ${describe(wanted)}.`
+        : `Saved: ${describe(wanted)}. It shows in the Claude desktop and mobile apps, not here.`,
+      isError: false,
+    }
+    // The panel shows the look itself, so it only repeats what it can't show.
+    await say($, set.isDrawn ? QUIET : said)
+
+    return said
+  } catch (failure) {
+    const said = { text: failure instanceof Error ? failure.message : String(failure), isError: true }
+
+    if (pick === picks) {
+      await update($, look, () => old)
+    }
+    await say($, said)
+
+    return said
+  }
 }
 
 export const register: Register = on => {
@@ -309,18 +325,14 @@ export const register: Register = on => {
     const current = await readVersion($)
     await update($, version, () => current)
 
-    try {
-      const theme = themeFor(chosen)
-
-      // Nothing to paint is nothing to do: a clear here would wipe the theme
-      // of another mod.
-      if (theme !== undefined) {
-        await $.theme.set(theme)
+    if (saved !== undefined) {
+      try {
+        await $.theme.set(themeFor(chosen))
+      } catch (failure) {
+        await update($, message, () => ({ text: String(failure), isError: true }))
       }
-    } catch (failure) {
-      await update($, message, () => ({ text: String(failure), isError: true }))
-    }
-    if (saved === undefined) {
+    } else {
+      // Nothing was picked yet, so the app and any other mod's theme stay as they are.
       void $.ui.open({ id: PANE, title: 'Repaint' })
     }
 
@@ -371,6 +383,8 @@ export const register: Register = on => {
     // A forced mode is the one on show, so it's the one to edit.
     const editing = now.mode === 'system' ? picked : now.mode
     const shown = now.mode === 'system' ? SIDES : [now.mode]
+    // Elsewhere a card is drawn as its label, which is the name already.
+    const isCard = e.surface === 'desktop' || e.surface === 'terminal'
     const accent = ACCENTS.find(({ value }) => shown.every(one => now[one].accent === value))
 
     const recolor = (part: keyof Palette, sides: Side[], value: string) => {
@@ -414,41 +428,41 @@ export const register: Register = on => {
         </Box>
 
         <Box flexDirection="column" gap="xs">
-          <Text dimColor>Theme</Text>
+          <Text dimColor>Theme: {PRESETS[now.preset]?.label ?? 'Custom'}</Text>
           <Box flexDirection="row" flexWrap="wrap" gap="sm">
             {Object.entries(PRESETS).map(([name, preset]) => (
-              <Button
-                key={`theme-${name}`}
-                label={now.preset === name ? `${preset.label}, selected` : preset.label}
-                plain
-                onPress={() =>
-                  apply($, old => ({ ...old, preset: name, light: preset.light, dark: preset.dark }))
-                }
-              >
-                <Box
-                  flexDirection="column"
-                  width={12}
-                  borderStyle="round"
-                  borderColor={now.preset === name ? 'text' : 'promptBorder'}
+              <Box flexDirection="column" alignItems="center">
+                <Button
+                  key={`theme-${name}`}
+                  label={now.preset === name ? `${preset.label}, selected` : preset.label}
+                  plain
+                  onPress={() =>
+                    apply($, old => ({
+                      ...old,
+                      preset: name,
+                      light: preset.light,
+                      dark: preset.dark,
+                    }))
+                  }
                 >
-                  <Box flexDirection="row">
+                  <Box
+                    flexDirection="row"
+                    borderStyle="round"
+                    borderColor={now.preset === name ? 'text' : 'promptBorder'}
+                  >
                     {shown.map(one => (
-                      <Box flexGrow={1} paddingX={1} backgroundColor={page(preset[one], one)}>
-                        <Text color={preset[one].foreground}>Aa</Text>
-                      </Box>
+                      <Box
+                        width={8 / shown.length}
+                        height={1}
+                        backgroundColor={page(preset[one], one)}
+                      />
                     ))}
-                    <Box width={2} backgroundColor={preset[editing].accent} />
+                    <Box width={2} height={1} backgroundColor={preset[editing].accent} />
                   </Box>
-                  <Box paddingX={1}>
-                    <Text
-                      weight={now.preset === name ? 'semibold' : 'regular'}
-                      dimColor={now.preset !== name}
-                    >
-                      {preset.label}
-                    </Text>
-                  </Box>
-                </Box>
-              </Button>
+                </Button>
+                {/* Outside the button: the desktop app blanks text in a card as it redraws. */}
+                {isCard && <Text dimColor={now.preset !== name}>{preset.label}</Text>}
+              </Box>
             ))}
           </Box>
         </Box>
