@@ -34,11 +34,6 @@ function engine(on: On, saved?: unknown) {
 
     return { value: { isDrawn: false, reason: 'the theme was cleared' } }
   })
-  on('clock.sleep', () => {
-    seen.calls.push('wait')
-
-    return { value: undefined }
-  })
   on('store.get', () => ({ value: seen.saved as never }))
   on('store.set', (_, e) => {
     seen.saved = e.value
@@ -60,6 +55,9 @@ function engine(on: On, saved?: unknown) {
 // The app's own dark page and message box, as measured on the desktop.
 const CLAUDE = /"gray-800":"#303030".*"gray-850":"#181818"/
 
+// Claude's own look: a palette, so that it replaces the last one, naming no gray.
+const OWN = /"colors":\{"v":1,"label":"Claude","inputs":\{"light":\{"role-accent-fill":"#257de0"\},"dark":\{"role-accent-fill":"#257de0"\}\}\}/
+
 const START = { cwd: '/', surface: 'desktop', isInteractive: true } as const
 
 test('the default button drops colors, mode and font on every surface', async ($, on) => {
@@ -74,9 +72,8 @@ test('the default button drops colors, mode and font on every surface', async ($
     expect(seen.painted.at(-1)).toMatch(/"colors".*"dark".*"mono"/)
 
     await ui.press({ key: 'default' })
-    // A theme with no colors goes on first, then every theme comes off.
-    expect(seen.calls.slice(-3)).toEqual(['set', 'wait', 'clear'])
-    expect(seen.painted.at(-1)).not.toMatch(/"colors"|"mono"|overrideColorScheme/)
+    expect(seen.painted.at(-1)).toMatch(OWN)
+    expect(seen.painted.at(-1)).not.toMatch(/"mono"|overrideColorScheme/)
     expect(seen.saved).toMatchObject({ preset: 'claude', mode: 'system', font: 'default' })
     expect(await ui.find({ type: 'Text', text: /^Claude default$/ })).toBeDefined()
     await ui.unmount()
@@ -90,13 +87,12 @@ test('the Claude theme keeps a chosen mode', async ($, on) => {
   await ui.press({ key: 'theme-forest' })
   await ui.select({ key: 'mode', value: 'light' })
   await ui.press({ key: 'theme-claude' })
-  // No colors of its own: a painted copy would make the sidebar solid.
-  expect(seen.painted.at(-1)).not.toMatch(/"colors"/)
+  expect(seen.painted.at(-1)).toMatch(OWN)
   expect(seen.painted.at(-1)).toMatch(/"overrideColorScheme":"light"/)
 
   await ui.select({ key: 'mode', value: 'system' })
   expect(seen.painted.at(-1)).not.toMatch(/overrideColorScheme/)
-  expect(seen.calls.at(-1)).toBe('clear')
+  expect(seen.painted.at(-1)).toMatch(OWN)
   await ui.unmount()
 })
 
@@ -166,11 +162,11 @@ test('words after the command set the theme and take it off', async ($, on) => {
   expect(await run('pitch dark')).toMatch(/Pitch, dark mode/)
   expect(seen.painted.at(-1)).toMatch(/#060606/)
 
-  expect(await run('default')).toMatch(/Back to Claude's default look/)
+  expect(await run('default')).toMatch(/Now: Claude default/)
   expect(await run('pitch')).toMatch(/Now: Pitch\./)
-  expect(await run('reset')).toMatch(/Back to Claude's default look/)
-  expect(await run('claude')).toMatch(/Back to Claude's default look/)
-  expect(seen.clears).toBe(3)
+  expect(await run('reset')).toMatch(/Now: Claude default/)
+  expect(await run('claude')).toMatch(/Now: Claude default/)
+  expect(seen.painted.at(-1)).toMatch(OWN)
 
   expect(await run('constructor')).toMatch(/Unknown choice/)
 })
@@ -261,7 +257,8 @@ test('a reset works again when the look is already the default', async ($, on) =
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
 
   await ui.press({ key: 'default' })
-  expect(seen.calls).toEqual(['set', 'wait', 'clear'])
+  expect(seen.calls).toEqual(['set'])
+  expect(seen.painted.at(-1)).toMatch(OWN)
   await ui.unmount()
 })
 
@@ -275,12 +272,12 @@ test('quick picks end on the last one, with every theme name still shown', async
     ),
   )
   expect(seen.saved).toMatchObject({ preset: 'claude' })
-  expect(seen.calls.at(-1)).toBe('clear')
+  expect(seen.painted.at(-1)).toMatch(OWN)
 
-  // A theme picked while a reset waits is not wiped by it.
+  // A theme picked right after a reset stands.
   await Promise.all(['default', 'theme-ember'].map(key => ui.press({ key })))
   expect(seen.saved).toMatchObject({ preset: 'ember' })
-  expect(seen.calls.at(-1)).toBe('set')
+  expect(seen.painted.at(-1)).not.toMatch(OWN)
 
   for (const name of ['Claude', 'Pitch', 'Midnight', 'Forest', 'Ember']) {
     expect(await ui.find({ type: 'Text', text: new RegExp(`^${name}$`) })).toBeDefined()

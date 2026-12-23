@@ -1,5 +1,5 @@
 import { atom, read, update } from 'claude-code'
-import type { EngineInterface, Register, ThemeSetArgs } from 'claude-code'
+import type { EngineInterface, Register, ThemeColors, ThemeSetArgs } from 'claude-code'
 
 import type { Font, Look, Message, Mode, Palette, Side } from '../types'
 import { makeColors } from './make-colors.js'
@@ -187,14 +187,22 @@ function brightness(hex: string): number {
 }
 
 /**
- * The theme a look asks for, or `undefined` where that is the app as it ships.
- * Throws, saying why, on colors that can't be painted.
- *
- * Claude's own look never names colors: a painted copy of them is solid, and
- * takes the see-through sidebar off the Mac app.
+ * Claude's own look, as a palette. A color left out is the app's own, so this
+ * names one, at the value it has anyway. It has to be a palette: the desktop app
+ * was seen to keep the last one through a clear and through a theme without any.
  */
-export function themeFor(chosen: Look): ThemeSetArgs | undefined {
-  const args: ThemeSetArgs = {}
+const OWN: ThemeColors = {
+  v: 1,
+  label: 'Claude',
+  inputs: {
+    light: { 'role-accent-fill': '#257de0' },
+    dark: { 'role-accent-fill': '#257de0' },
+  },
+}
+
+/** The theme a look asks for. Throws, saying why, on colors that can't be painted. */
+export function themeFor(chosen: Look): ThemeSetArgs {
+  const args: ThemeSetArgs = { colors: OWN }
 
   if (chosen.preset !== 'claude') {
     for (const on of SIDES) {
@@ -232,12 +240,16 @@ export function themeFor(chosen: Look): ThemeSetArgs | undefined {
     }
   }
 
-  return Object.keys(args).length === 0 ? undefined : args
+  return args
+}
+
+function isDefault(chosen: Look): boolean {
+  return chosen.preset === 'claude' && chosen.mode === 'system' && chosen.font === 'default'
 }
 
 /** A look in a few words, such as "Pitch, dark mode, mono font". */
 function describe(chosen: Look): string {
-  if (chosen.preset === 'claude' && chosen.mode === 'system' && chosen.font === 'default') {
+  if (isDefault(chosen)) {
     return 'Claude default'
   }
 
@@ -269,25 +281,6 @@ async function say($: EngineInterface, next: Message) {
 // Counts the picks, so that of several quick ones only the last is painted.
 let picks = 0
 
-// A theme that changes nothing: it has no colors, and text isn't italic anyway.
-const BLANK: ThemeSetArgs = { style: { Text: { italic: false } } }
-// Long enough for the app to fetch the blank theme, which took it 0.2 seconds.
-const BLANK_MS = 800
-
-/**
- * Takes the theme off. The desktop app was seen to go on showing a theme that
- * was only cleared, so a blank one replaces it first.
- */
-async function reset($: EngineInterface, pick: number) {
-  await $.theme.set(BLANK)
-  await $.clock.sleep(BLANK_MS)
-
-  // A theme picked during the wait stays.
-  if (pick === picks) {
-    await $.theme.clear()
-  }
-}
-
 /** Shows the pick at once, then paints and saves it. One that can't be painted is dropped. */
 async function apply($: EngineInterface, change: (old: Look) => Look): Promise<Message> {
   const pick = ++picks
@@ -300,13 +293,6 @@ async function apply($: EngineInterface, change: (old: Look) => Look): Promise<M
 
     if (pick !== picks) {
       return QUIET
-    }
-    if (theme === undefined) {
-      await $.store.set('look', wanted)
-      await reset($, pick)
-      await say($, QUIET)
-
-      return { text: "Back to Claude's default look.", isError: false }
     }
     const set = await $.theme.set(theme)
 
@@ -357,11 +343,9 @@ export const register: Register = on => {
 
     if (saved !== undefined) {
       try {
-        const theme = themeFor(chosen)
-
-        // The default needs no call: a clear here would wipe another mod's theme.
-        if (theme !== undefined) {
-          await $.theme.set(theme)
+        // The default needs no call, which would wipe another mod's theme.
+        if (!isDefault(chosen)) {
+          await $.theme.set(themeFor(chosen))
         }
       } catch (failure) {
         await update($, message, () => ({ text: String(failure), isError: true }))
