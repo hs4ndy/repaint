@@ -555,6 +555,12 @@ export const register: Register = on => {
             {said.text}
           </Text>
         )}
+        {/* The app saves a mod's colors and reapplies them at launch: anthropics/claude-code#116210. */}
+        {e.surface === 'desktop' && (
+          <Text size="caption" dimColor>
+            On a Mac, a theme can leave the sidebar solid, even after going back. The README has the fix.
+          </Text>
+        )}
         {current !== '' && (
           <Text size="caption" dimColor>
             Repaint {current}

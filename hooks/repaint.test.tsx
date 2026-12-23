@@ -202,6 +202,8 @@ test('the panel and the command show the version, the hex fields stay folded', a
     const ui = await $.ui.mount({ ...PANE, surface })
 
     expect(await ui.find({ type: 'Text', text: /^Repaint 9\.8\.7$/ })).toBeDefined()
+    const warning = await ui.find({ type: 'Text', text: /sidebar solid/ })
+    expect(warning !== undefined).toBe(surface === 'desktop')
     expect(await ui.find({ key: 'background' })).toBeUndefined()
     await ui.press({ key: 'custom' })
     expect(await ui.find({ key: 'background' })).toBeDefined()
