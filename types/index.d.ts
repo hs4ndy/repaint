@@ -13,6 +13,12 @@ export type Message = { text: string; isError: boolean }
 
 declare module 'claude-code' {
   interface PluginState {
-    repaint: { look: Shaped<Look>; message: Shaped<Message>; side: Side }
+    repaint: {
+      look: Shaped<Look>
+      message: Shaped<Message>
+      side: Side
+      isCustomOpen: boolean
+      version: string
+    }
   }
 }

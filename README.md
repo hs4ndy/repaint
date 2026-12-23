@@ -25,22 +25,24 @@ don't.
 To get updates automatically, type `/plugin` in Claude Code, open the
 **Marketplaces** tab, select `repaint` and turn on auto-update.
 
-If you turned the mod on in your claude.ai account instead, Claude Code checks
-for a new version each time it starts.
+If you turned the mod on in your claude.ai account instead, new sessions get
+the version your account holds; a session that is already open keeps its own. To
+fetch the latest, open <https://claude.ai/customize/plugins> and select **Check
+for updates**, or turn on **Sync automatically**.
 
 ## Use
 
-- `/repaint` opens the panel: theme, mode, accent, custom colors and message font.
+- `/repaint` opens the panel. It shows the version at the bottom.
 - `/repaint pitch dark` sets a theme without the panel.
-- `/repaint default` goes back to Claude's own look: colors, mode and font.
+- `/repaint default` goes back to Claude's default look: colors, mode and font.
   The panel's **Back to Claude default** button does the same.
 
 Themes: `claude` (the app's own colors, keeping your mode and font), `pitch`,
 `midnight`, `forest`, `ember`. Modes: `light`, `dark`, `system`.
 
-An accent from the row of swatches applies to light and dark. The hex fields
-change one of them at a time; in `system` mode, choose which with **Edit light**
-and **Edit dark**. Press Enter to apply a color.
+An accent swatch applies to light and dark; the first one, Claude, is the app's
+own. **Custom colors** opens the hex fields, which change light or dark. A color
+you pick after going back to the default is a custom look again.
 
 ## Limits
 
